@@ -17,6 +17,15 @@ export type MicStatus =
 
 export type MicSensitivity = 'quiet' | 'normal' | 'noisy';
 
+function isIosOrIpad(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 const SENSITIVITY_PRESETS: Record<
   MicSensitivity,
   { minRms: number; minOnsetRms: number; minClarity: number; ambientMultiplier: number }
@@ -37,11 +46,13 @@ export class MicInput {
   private stream: MediaStream | null = null;
   private source: MediaStreamAudioSourceNode | null = null;
   private highpass: BiquadFilterNode | null = null;
+  private inputGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private silentGain: GainNode | null = null;
   private buffer: Float32Array<ArrayBuffer> | null = null;
   private rafId: number | null = null;
   private sensitivity: MicSensitivity = 'normal';
+  private gainValue = isIosOrIpad() ? 2.8 : 1.2;
   private tracker = new PianoNoteTracker({
     minOnsetRms: SENSITIVITY_PRESETS.normal.minOnsetRms,
     minClarity: SENSITIVITY_PRESETS.normal.minClarity,
@@ -61,6 +72,18 @@ export class MicInput {
 
   getSensitivity(): MicSensitivity {
     return this.sensitivity;
+  }
+
+  getGain(): number {
+    return this.gainValue;
+  }
+
+  setGain(gain: number): void {
+    const clamped = Math.max(0.5, Math.min(5.0, gain));
+    this.gainValue = clamped;
+    if (this.inputGain) {
+      this.inputGain.gain.value = clamped;
+    }
   }
 
   setSensitivity(level: MicSensitivity): void {
@@ -152,6 +175,10 @@ export class MicInput {
       highpass.frequency.value = 185;
       highpass.Q.value = 0.7;
 
+      // Preamp gain node (iPadOS Safari raw mic input is much quieter with AGC off)
+      const inputGain = audioCtx.createGain();
+      inputGain.gain.value = this.gainValue;
+
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 4096;
       analyser.smoothingTimeConstant = 0;
@@ -162,7 +189,8 @@ export class MicInput {
       silentGain.gain.value = 0;
 
       source.connect(highpass);
-      highpass.connect(analyser);
+      highpass.connect(inputGain);
+      inputGain.connect(analyser);
       analyser.connect(silentGain);
       silentGain.connect(audioCtx.destination);
 
@@ -170,6 +198,7 @@ export class MicInput {
       this.audioCtx = audioCtx;
       this.source = source;
       this.highpass = highpass;
+      this.inputGain = inputGain;
       this.analyser = analyser;
       this.silentGain = silentGain;
       this.buffer = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
@@ -244,6 +273,14 @@ export class MicInput {
         // ignore
       }
       this.highpass = null;
+    }
+    if (this.inputGain) {
+      try {
+        this.inputGain.disconnect();
+      } catch {
+        // ignore
+      }
+      this.inputGain = null;
     }
     if (this.silentGain) {
       try {

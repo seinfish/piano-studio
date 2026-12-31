@@ -151,9 +151,9 @@ export interface TrackerOptions {
 }
 
 const DEFAULT_TRACKER_OPTIONS: Required<TrackerOptions> = {
-  minStableFrames: 3,
+  minStableFrames: 2,
   maxCentsOffset: 38,
-  maxPitchDriftCents: 28,
+  maxPitchDriftCents: 26,
   minClarity: 0.78,
   retriggerRmsRatio: 1.38,
   minRetriggerGapMs: 170,
@@ -172,6 +172,7 @@ export class PianoNoteTracker {
   private candidateFrames = 0;
   private candidateCentsMin = Infinity;
   private candidateCentsMax = -Infinity;
+  private candidatePeakRms = 0;
   private activeMidi: number | null = null;
   private lastNoteOnMs = -Infinity;
   private prevRms = 0;
@@ -198,6 +199,7 @@ export class PianoNoteTracker {
     this.candidateFrames = 0;
     this.candidateCentsMin = Infinity;
     this.candidateCentsMax = -Infinity;
+    this.candidatePeakRms = 0;
     this.activeMidi = null;
     this.minRmsSinceLastNote = Infinity;
   }
@@ -279,21 +281,24 @@ export class PianoNoteTracker {
         this.candidateFrames = 1;
         this.candidateCentsMin = detection.cents;
         this.candidateCentsMax = detection.cents;
+        this.candidatePeakRms = rms;
       } else {
         this.candidateFrames += 1;
         this.candidateCentsMin = nextMin;
         this.candidateCentsMax = nextMax;
+        this.candidatePeakRms = Math.max(this.candidatePeakRms, rms);
       }
     } else {
       this.candidateMidi = detection.midi;
       this.candidateFrames = 1;
       this.candidateCentsMin = detection.cents;
       this.candidateCentsMax = detection.cents;
+      this.candidatePeakRms = rms;
     }
 
     if (
       this.candidateFrames >= this.opts.minStableFrames &&
-      rms >= onsetThreshold &&
+      this.candidatePeakRms >= onsetThreshold &&
       timeSinceLast >= this.opts.minNoteGapMs
     ) {
       this.activeMidi = detection.midi;
@@ -303,7 +308,7 @@ export class PianoNoteTracker {
         midi: detection.midi,
         pitch: detection.pitch,
         freq: detection.freq,
-        rms,
+        rms: this.candidatePeakRms,
         timestampMs,
       };
     }

@@ -62,6 +62,7 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
   const [micSensitivity, setMicSensitivity] = useState<MicSensitivity>(
     micInput.getSensitivity()
   );
+  const [micGain, setMicGain] = useState<number>(micInput.getGain());
   const [liveRms, setLiveRms] = useState(0);
   const [livePitch, setLivePitch] = useState<PitchDetectionResult | null>(null);
   const [isSpeakingTip, setIsSpeakingTip] = useState(false);
@@ -314,6 +315,25 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="border-t border-[#EFEAE0] pt-2.5">
+                <div className="mb-1 flex items-center justify-between text-xs font-medium text-[#6C675E]">
+                  <span>{t('micGain')}</span>
+                  <span>{micGain.toFixed(1)}×</span>
+                </div>
+                <input
+                  type="range"
+                  min={1.0}
+                  max={5.0}
+                  step={0.2}
+                  value={micGain}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    setMicGain(val);
+                    micInput.setGain(val);
+                  }}
+                  className="w-full accent-[#3D7A57]"
+                />
               </div>
             </div>
           </div>
