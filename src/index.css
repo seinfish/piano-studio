@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* Prevent accidental text selection while playing touch keys on iPad */
+  .piano-keys-surface {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+/* Subtle paper grain & warm editorial tokens */
+:root {
+  --paper: #FAF8F4;
+  --paper-card: #FFFFFF;
+  --paper-subtle: #F2EEE6;
+  --ink: #1F1D1A;
+  --ink-muted: #6C675E;
+  --border-warm: #E5DFD3;
+  --sage: #3D7A57;
+  --sage-soft: #E5F1EA;
+  --amber: #C97A2B;
+  --amber-soft: #FBF0E4;
+}
