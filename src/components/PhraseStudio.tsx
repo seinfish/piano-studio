@@ -139,7 +139,17 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
 
   const activeNote =
     session.currentIndex < hook.notes.length ? hook.notes[session.currentIndex] : null;
+  const nextNote =
+    session.currentIndex + 1 < hook.notes.length
+      ? hook.notes[session.currentIndex + 1]
+      : null;
+  const afterNextNote =
+    session.currentIndex + 2 < hook.notes.length
+      ? hook.notes[session.currentIndex + 2]
+      : null;
   const targetMidi = activeNote ? pitchToMidi(activeNote.pitch) : null;
+  const nextMidi = nextNote ? pitchToMidi(nextNote.pitch) : null;
+  const afterNextMidi = afterNextNote ? pitchToMidi(afterNextNote.pitch) : null;
   const anchorLetter = getNoteLabel(hook.handAnchor.startPitch);
 
   useEffect(() => {
@@ -688,6 +698,9 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
           interactive={inputMode === 'tablet'}
           targetMidi={targetMidi}
           targetFinger={showFingerNumbers ? activeNote?.finger ?? null : null}
+          nextMidi={nextMidi}
+          nextFinger={showFingerNumbers ? nextNote?.finger ?? null : null}
+          afterNextMidi={afterNextMidi}
           heardMidi={inputMode === 'piano' ? livePitch?.midi ?? null : null}
           wrongMidi={session.lastWrong?.midi ?? null}
           showNoteNames={showNoteNames}

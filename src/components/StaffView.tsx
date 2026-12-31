@@ -179,6 +179,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
           const y = stepToY(step);
 
           const isActive = idx === currentIndex;
+          const isNext = idx === currentIndex + 1;
           const isHit = hitIndices.has(idx);
           const isHollow = note.beats >= 2;
           const isWhole = note.beats >= 4;
@@ -211,6 +212,19 @@ export const StaffView: React.FC<StaffViewProps> = ({
                   rx={12}
                   fill={accentColor}
                   fillOpacity={0.11}
+                />
+              )}
+
+              {/* Subtle next-note preview halo */}
+              {isNext && (
+                <rect
+                  x={x - 19}
+                  y={stepToY(8) - 14}
+                  width={38}
+                  height={BOTTOM_LINE_Y - stepToY(8) + 38}
+                  rx={10}
+                  fill={accentColor}
+                  fillOpacity={0.045}
                 />
               )}
 

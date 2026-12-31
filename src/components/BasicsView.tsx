@@ -134,7 +134,17 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
 
   const activeNote =
     session.currentIndex < lesson.notes.length ? lesson.notes[session.currentIndex] : null;
+  const nextNote =
+    session.currentIndex + 1 < lesson.notes.length
+      ? lesson.notes[session.currentIndex + 1]
+      : null;
+  const afterNextNote =
+    session.currentIndex + 2 < lesson.notes.length
+      ? lesson.notes[session.currentIndex + 2]
+      : null;
   const targetMidi = activeNote ? pitchToMidi(activeNote.pitch) : null;
+  const nextMidi = nextNote ? pitchToMidi(nextNote.pitch) : null;
+  const afterNextMidi = afterNextNote ? pitchToMidi(afterNextNote.pitch) : null;
   const hasNext = lessonIdx < BASICS_LESSONS.length - 1;
 
   useEffect(() => {
@@ -409,6 +419,9 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
           interactive={inputMode === 'tablet'}
           targetMidi={targetMidi}
           targetFinger={activeNote?.finger ?? null}
+          nextMidi={nextMidi}
+          nextFinger={nextNote?.finger ?? null}
+          afterNextMidi={afterNextMidi}
           heardMidi={inputMode === 'piano' ? livePitch?.midi ?? null : null}
           wrongMidi={session.lastWrong?.midi ?? null}
           showNoteNames={true}
