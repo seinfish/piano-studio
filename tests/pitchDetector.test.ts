@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { midiToFreq, pitchToMidi } from '../src/audio/noteUtils';
-import { detectPitchYin, PianoNoteTracker } from '../src/audio/pitchDetector';
+import {
+  computeHarmonicRatio,
+  detectPitchYin,
+  detectTargetNoteHarmonic,
+  PianoNoteTracker,
+} from '../src/audio/pitchDetector';
 
 function synthesizePianoFrame(
   freq: number,
@@ -90,19 +95,46 @@ describe('PianoNoteTracker', () => {
 
     // Gliding pitch (e.g., human speech vowel drifting 35+ cents over 4 frames)
     const glideFrames = [
-      { freq: 261.63, midi: 60, pitch: 'C4', cents: -20, clarity: 0.9, rms: 0.06 },
-      { freq: 262.8, midi: 60, pitch: 'C4', cents: -5, clarity: 0.9, rms: 0.06 },
-      { freq: 264.5, midi: 60, pitch: 'C4', cents: 12, clarity: 0.9, rms: 0.06 },
-      { freq: 266.2, midi: 60, pitch: 'C4', cents: 26, clarity: 0.9, rms: 0.06 },
+      { freq: 261.63, midi: 60, pitch: 'C4', cents: -20, clarity: 0.9, harmonicRatio: 12, rms: 0.06 },
+      { freq: 262.8, midi: 60, pitch: 'C4', cents: -5, clarity: 0.9, harmonicRatio: 12, rms: 0.06 },
+      { freq: 264.5, midi: 60, pitch: 'C4', cents: 12, clarity: 0.9, harmonicRatio: 12, rms: 0.06 },
+      { freq: 266.2, midi: 60, pitch: 'C4', cents: 26, clarity: 0.9, harmonicRatio: 12, rms: 0.06 },
     ];
     for (let i = 0; i < glideFrames.length; i++) {
       expect(tracker.process(glideFrames[i], glideFrames[i].rms, 100 + i * 20)).toBeNull();
     }
 
-    // Low-clarity ambient noise never triggers
-    const noisyFrame = { freq: 330, midi: 64, pitch: 'E4', cents: 2, clarity: 0.65, rms: 0.05 };
+    // Low-harmonicity speech/ambient noise never triggers even at high volume
+    const noisyFrame = {
+      freq: 330,
+      midi: 64,
+      pitch: 'E4',
+      cents: 2,
+      clarity: 0.88,
+      harmonicRatio: 2.2,
+      rms: 0.08,
+    };
     for (let i = 0; i < 6; i++) {
       expect(tracker.process(noisyFrame, noisyFrame.rms, 300 + i * 20)).toBeNull();
     }
+  });
+
+  it('distinguishes piano harmonics from broadband noise and detects target note through sustain', () => {
+    const pianoC4 = synthesizePianoFrame(midiToFreq(60), sampleRate, 2048, 0.2);
+    const pianoE4 = synthesizePianoFrame(midiToFreq(64), sampleRate, 2048, 0.16);
+    const ratio = computeHarmonicRatio(pianoC4, sampleRate, midiToFreq(60));
+    expect(ratio).toBeGreaterThan(20);
+
+    // Mixed sustain (C4 still ringing while E4 is struck) -> target detector finds E4!
+    const mixed = new Float32Array(2048);
+    for (let i = 0; i < 2048; i++) {
+      mixed[i] = pianoC4[i] * 0.55 + pianoE4[i];
+    }
+    const targetHit = detectTargetNoteHarmonic(mixed, sampleRate, 64, 0.01);
+    expect(targetHit).not.toBeNull();
+    expect(targetHit!.midi).toBe(64);
+
+    // Wrong target note (F4 = 65) should NOT match C4+E4
+    expect(detectTargetNoteHarmonic(mixed, sampleRate, 65, 0.01)).toBeNull();
   });
 });

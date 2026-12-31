@@ -137,6 +137,11 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
   const targetMidi = activeNote ? pitchToMidi(activeNote.pitch) : null;
   const hasNext = lessonIdx < BASICS_LESSONS.length - 1;
 
+  useEffect(() => {
+    micInput.setTargetMidi(targetMidi);
+    return () => micInput.setTargetMidi(null);
+  }, [targetMidi]);
+
   return (
     <div className="mx-auto flex min-h-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-5">
       {/* Header */}

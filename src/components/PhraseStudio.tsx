@@ -142,6 +142,11 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
   const targetMidi = activeNote ? pitchToMidi(activeNote.pitch) : null;
   const anchorLetter = getNoteLabel(hook.handAnchor.startPitch);
 
+  useEffect(() => {
+    micInput.setTargetMidi(targetMidi);
+    return () => micInput.setTargetMidi(null);
+  }, [targetMidi]);
+
   const micErrorMessage =
     micStatus === 'permission-denied'
       ? t('micPermissionDenied')
@@ -345,7 +350,7 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
                 <input
                   type="range"
                   min={1.0}
-                  max={5.0}
+                  max={6.0}
                   step={0.2}
                   value={micGain}
                   onChange={(e) => {

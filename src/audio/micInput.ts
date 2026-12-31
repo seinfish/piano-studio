@@ -1,6 +1,8 @@
 import {
+  computeHammerFlux,
   computeRms,
   detectPitchYin,
+  detectTargetNoteHarmonic,
   PianoNoteTracker,
   type NoteOnEvent,
   type PitchDetectionResult,
@@ -17,6 +19,9 @@ export type MicStatus =
 
 export type MicSensitivity = 'quiet' | 'normal' | 'noisy';
 
+const MIC_GAIN_KEY = 'piano-studio.mic-gain.v1';
+const MIC_SENSITIVITY_KEY = 'piano-studio.mic-sensitivity.v1';
+
 function isIosOrIpad(): boolean {
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
@@ -26,13 +31,57 @@ function isIosOrIpad(): boolean {
   );
 }
 
+function loadSavedGain(): number {
+  const fallback = isIosOrIpad() ? 3.2 : 1.2;
+  if (typeof window === 'undefined') return fallback;
+  const raw = window.localStorage.getItem(MIC_GAIN_KEY);
+  const parsed = raw ? parseFloat(raw) : NaN;
+  if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 6.0) {
+    return parsed;
+  }
+  return fallback;
+}
+
+function loadSavedSensitivity(): MicSensitivity {
+  if (typeof window === 'undefined') return 'normal';
+  const raw = window.localStorage.getItem(MIC_SENSITIVITY_KEY);
+  if (raw === 'quiet' || raw === 'normal' || raw === 'noisy') {
+    return raw;
+  }
+  return 'normal';
+}
+
 const SENSITIVITY_PRESETS: Record<
   MicSensitivity,
-  { minRms: number; minOnsetRms: number; minClarity: number; ambientMultiplier: number }
+  {
+    minRms: number;
+    minOnsetRms: number;
+    minClarity: number;
+    minHarmonicRatio: number;
+    ambientMultiplier: number;
+  }
 > = {
-  quiet: { minRms: 0.008, minOnsetRms: 0.01, minClarity: 0.74, ambientMultiplier: 1.7 },
-  normal: { minRms: 0.012, minOnsetRms: 0.016, minClarity: 0.78, ambientMultiplier: 2.0 },
-  noisy: { minRms: 0.022, minOnsetRms: 0.028, minClarity: 0.84, ambientMultiplier: 2.5 },
+  quiet: {
+    minRms: 0.008,
+    minOnsetRms: 0.012,
+    minClarity: 0.8,
+    minHarmonicRatio: 4.5,
+    ambientMultiplier: 1.9,
+  },
+  normal: {
+    minRms: 0.012,
+    minOnsetRms: 0.018,
+    minClarity: 0.84,
+    minHarmonicRatio: 6.0,
+    ambientMultiplier: 2.4,
+  },
+  noisy: {
+    minRms: 0.022,
+    minOnsetRms: 0.032,
+    minClarity: 0.88,
+    minHarmonicRatio: 8.5,
+    ambientMultiplier: 3.0,
+  },
 };
 
 export interface MicCallbacks {
@@ -51,12 +100,14 @@ export class MicInput {
   private silentGain: GainNode | null = null;
   private buffer: Float32Array<ArrayBuffer> | null = null;
   private rafId: number | null = null;
-  private sensitivity: MicSensitivity = 'normal';
-  private gainValue = isIosOrIpad() ? 2.8 : 1.2;
+  private sensitivity: MicSensitivity = loadSavedSensitivity();
+  private gainValue = loadSavedGain();
+  private targetMidi: number | null = null;
   private tracker = new PianoNoteTracker({
-    minOnsetRms: SENSITIVITY_PRESETS.normal.minOnsetRms,
-    minClarity: SENSITIVITY_PRESETS.normal.minClarity,
-    ambientMultiplier: SENSITIVITY_PRESETS.normal.ambientMultiplier,
+    minOnsetRms: SENSITIVITY_PRESETS[this.sensitivity].minOnsetRms,
+    minClarity: SENSITIVITY_PRESETS[this.sensitivity].minClarity,
+    minHarmonicRatio: SENSITIVITY_PRESETS[this.sensitivity].minHarmonicRatio,
+    ambientMultiplier: SENSITIVITY_PRESETS[this.sensitivity].ambientMultiplier,
   });
   private callbacks: MicCallbacks = {};
   private status: MicStatus = 'idle';
@@ -64,6 +115,10 @@ export class MicInput {
 
   setCallbacks(callbacks: MicCallbacks): void {
     this.callbacks = callbacks;
+  }
+
+  setTargetMidi(midi: number | null): void {
+    this.targetMidi = midi;
   }
 
   getStatus(): MicStatus {
@@ -79,8 +134,11 @@ export class MicInput {
   }
 
   setGain(gain: number): void {
-    const clamped = Math.max(0.5, Math.min(5.0, gain));
+    const clamped = Math.max(0.5, Math.min(6.0, gain));
     this.gainValue = clamped;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(MIC_GAIN_KEY, clamped.toFixed(1));
+    }
     if (this.inputGain) {
       this.inputGain.gain.value = clamped;
     }
@@ -88,10 +146,14 @@ export class MicInput {
 
   setSensitivity(level: MicSensitivity): void {
     this.sensitivity = level;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(MIC_SENSITIVITY_KEY, level);
+    }
     const preset = SENSITIVITY_PRESETS[level];
     this.tracker.updateOptions({
       minOnsetRms: preset.minOnsetRms,
       minClarity: preset.minClarity,
+      minHarmonicRatio: preset.minHarmonicRatio,
       ambientMultiplier: preset.ambientMultiplier,
     });
   }
@@ -199,8 +261,10 @@ export class MicInput {
       const inputGain = audioCtx.createGain();
       inputGain.gain.value = this.gainValue;
 
+      // 2048-sample window (~42 ms at 48 kHz): half the latency and much less
+      // bleed from the previous note's sustain tail.
       const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 4096;
+      analyser.fftSize = 2048;
       analyser.smoothingTimeConstant = 0;
 
       // Connect through a zero-gain node to destination so Safari/WebKit and
@@ -254,15 +318,44 @@ export class MicInput {
 
     if (!this.paused) {
       const now = performance.now();
-      const detection = detectPitchYin(this.buffer, this.audioCtx.sampleRate, {
+      const sampleRate = this.audioCtx.sampleRate;
+      const hammerFlux = computeHammerFlux(this.buffer, sampleRate);
+
+      let detection = detectPitchYin(this.buffer, sampleRate, {
         minFreq: 210, // Above adult voice fundamentals, covers down to A3
         minRms: preset.minRms,
       });
+
+      // If YIN was masked by a previous note's sustain, check harmonic comb
+      // specifically for the expected target note.
+      if (
+        this.targetMidi !== null &&
+        (!detection ||
+          detection.clarity < preset.minClarity ||
+          detection.harmonicRatio < preset.minHarmonicRatio ||
+          (detection.midi !== this.targetMidi &&
+            Math.abs(detection.midi - this.targetMidi) !== 12))
+      ) {
+        const targetDet = detectTargetNoteHarmonic(
+          this.buffer,
+          sampleRate,
+          this.targetMidi,
+          preset.minRms
+        );
+        if (targetDet) {
+          detection = targetDet;
+        }
+      }
+
       const cleanLivePitch =
-        detection && detection.clarity >= preset.minClarity ? detection : null;
+        detection &&
+        detection.clarity >= preset.minClarity &&
+        detection.harmonicRatio >= preset.minHarmonicRatio
+          ? detection
+          : null;
       this.callbacks.onFrame?.({ rms, livePitch: cleanLivePitch });
 
-      const noteOn = this.tracker.process(detection, rms, now);
+      const noteOn = this.tracker.process(detection, rms, now, hammerFlux);
       if (noteOn) {
         this.callbacks.onNoteOn?.(noteOn);
       }
