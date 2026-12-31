@@ -1,12 +1,8 @@
+import { computeRms, type NoteOnEvent, type PitchDetectionResult } from './pitchDetector';
 import {
-  computeHammerFlux,
-  computeRms,
-  detectPitchYin,
-  detectTargetNoteHarmonic,
-  PianoNoteTracker,
-  type NoteOnEvent,
-  type PitchDetectionResult,
-} from './pitchDetector';
+  PianoSpectrumTracker,
+  type SpectrumDetectorOptions,
+} from './pianoSpectrumDetector';
 
 export type MicStatus =
   | 'idle'
@@ -21,6 +17,7 @@ export type MicSensitivity = 'quiet' | 'normal' | 'noisy';
 
 const MIC_GAIN_KEY = 'piano-studio.mic-gain.v1';
 const MIC_SENSITIVITY_KEY = 'piano-studio.mic-sensitivity.v1';
+const FFT_SIZE = 8192; // ~5.86 Hz bin resolution at 48 kHz in native C++ Web Audio
 
 function isIosOrIpad(): boolean {
   if (typeof navigator === 'undefined') return false;
@@ -32,7 +29,7 @@ function isIosOrIpad(): boolean {
 }
 
 function loadSavedGain(): number {
-  const fallback = isIosOrIpad() ? 3.2 : 1.2;
+  const fallback = isIosOrIpad() ? 3.2 : 1.4;
   if (typeof window === 'undefined') return fallback;
   const raw = window.localStorage.getItem(MIC_GAIN_KEY);
   const parsed = raw ? parseFloat(raw) : NaN;
@@ -51,36 +48,24 @@ function loadSavedSensitivity(): MicSensitivity {
   return 'normal';
 }
 
-const SENSITIVITY_PRESETS: Record<
-  MicSensitivity,
-  {
-    minRms: number;
-    minOnsetRms: number;
-    minClarity: number;
-    minHarmonicRatio: number;
-    ambientMultiplier: number;
-  }
-> = {
+const SENSITIVITY_PRESETS: Record<MicSensitivity, SpectrumDetectorOptions> = {
   quiet: {
-    minRms: 0.006,
-    minOnsetRms: 0.009,
-    minClarity: 0.7,
-    minHarmonicRatio: 2.0,
-    ambientMultiplier: 1.5,
+    minPeakDb: -58,
+    minProminenceDb: 13,
+    minOnsetJumpDb: 7.5,
+    minNeighborMarginDb: 4,
   },
   normal: {
-    minRms: 0.01,
-    minOnsetRms: 0.014,
-    minClarity: 0.74,
-    minHarmonicRatio: 2.5,
-    ambientMultiplier: 1.8,
+    minPeakDb: -52,
+    minProminenceDb: 16,
+    minOnsetJumpDb: 9.5,
+    minNeighborMarginDb: 5,
   },
   noisy: {
-    minRms: 0.018,
-    minOnsetRms: 0.025,
-    minClarity: 0.8,
-    minHarmonicRatio: 3.8,
-    ambientMultiplier: 2.4,
+    minPeakDb: -44,
+    minProminenceDb: 20,
+    minOnsetJumpDb: 12,
+    minNeighborMarginDb: 6.5,
   },
 };
 
@@ -105,17 +90,13 @@ export class MicInput {
   private inputGain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private silentGain: GainNode | null = null;
-  private buffer: Float32Array<ArrayBuffer> | null = null;
+  private timeBuffer: Float32Array<ArrayBuffer> | null = null;
+  private freqBuffer: Float32Array<ArrayBuffer> | null = null;
   private rafId: number | null = null;
   private sensitivity: MicSensitivity = loadSavedSensitivity();
   private gainValue = loadSavedGain();
   private targetMidi: number | null = null;
-  private tracker = new PianoNoteTracker({
-    minOnsetRms: SENSITIVITY_PRESETS[this.sensitivity].minOnsetRms,
-    minClarity: SENSITIVITY_PRESETS[this.sensitivity].minClarity,
-    minHarmonicRatio: SENSITIVITY_PRESETS[this.sensitivity].minHarmonicRatio,
-    ambientMultiplier: SENSITIVITY_PRESETS[this.sensitivity].ambientMultiplier,
-  });
+  private tracker = new PianoSpectrumTracker(SENSITIVITY_PRESETS[this.sensitivity]);
   private callbacks: MicCallbacks = {};
   private status: MicStatus = 'idle';
   private paused = false;
@@ -156,13 +137,7 @@ export class MicInput {
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(MIC_SENSITIVITY_KEY, level);
     }
-    const preset = SENSITIVITY_PRESETS[level];
-    this.tracker.updateOptions({
-      minOnsetRms: preset.minOnsetRms,
-      minClarity: preset.minClarity,
-      minHarmonicRatio: preset.minHarmonicRatio,
-      ambientMultiplier: preset.ambientMultiplier,
-    });
+    this.tracker.updateOptions(SENSITIVITY_PRESETS[level]);
   }
 
   private setStatus(status: MicStatus): void {
@@ -224,8 +199,6 @@ export class MicInput {
     this.setStatus('requesting');
 
     try {
-      // Disable voice-oriented DSP so acoustic piano harmonics stay intact;
-      // fall back to basic audio constraints if a device rejects explicit flags.
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -257,8 +230,7 @@ export class MicInput {
 
       const source = audioCtx.createMediaStreamSource(stream);
 
-      // High-pass at 185 Hz to filter out room rumble and adult speech fundamentals
-      // while keeping all treble-clef piano notes (C4 = 261.6 Hz and up) untouched.
+      // High-pass at 185 Hz to remove low room rumble & adult speech fundamentals
       const highpass = audioCtx.createBiquadFilter();
       highpass.type = 'highpass';
       highpass.frequency.value = 185;
@@ -268,14 +240,12 @@ export class MicInput {
       const inputGain = audioCtx.createGain();
       inputGain.gain.value = this.gainValue;
 
-      // 2048-sample window (~42 ms at 48 kHz): half the latency and much less
-      // bleed from the previous note's sustain tail.
+      // Native 8192-point FFT (~5.86 Hz per bin at 48 kHz) with low smoothing
+      // so percussive piano attacks jump cleanly above the local spectral floor.
       const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0;
+      analyser.fftSize = FFT_SIZE;
+      analyser.smoothingTimeConstant = 0.15;
 
-      // Connect through a zero-gain node to destination so Safari/WebKit and
-      // Chromium always pull live frames into the AnalyserNode.
       const silentGain = audioCtx.createGain();
       silentGain.gain.value = 0;
 
@@ -292,7 +262,8 @@ export class MicInput {
       this.inputGain = inputGain;
       this.analyser = analyser;
       this.silentGain = silentGain;
-      this.buffer = new Float32Array(new ArrayBuffer(analyser.fftSize * 4));
+      this.timeBuffer = new Float32Array(new ArrayBuffer(2048 * 4));
+      this.freqBuffer = new Float32Array(new ArrayBuffer(analyser.frequencyBinCount * 4));
       this.tracker.resetActive();
       this.paused = false;
 
@@ -311,7 +282,13 @@ export class MicInput {
   }
 
   private loop = (): void => {
-    if (this.status !== 'listening' || !this.analyser || !this.buffer || !this.audioCtx) {
+    if (
+      this.status !== 'listening' ||
+      !this.analyser ||
+      !this.timeBuffer ||
+      !this.freqBuffer ||
+      !this.audioCtx
+    ) {
       return;
     }
 
@@ -319,68 +296,36 @@ export class MicInput {
       this.audioCtx.resume().catch(() => {});
     }
 
-    this.analyser.getFloatTimeDomainData(this.buffer);
-    const rms = computeRms(this.buffer);
-    const preset = SENSITIVITY_PRESETS[this.sensitivity];
+    this.analyser.getFloatTimeDomainData(this.timeBuffer);
+    const rms = computeRms(this.timeBuffer);
 
     if (!this.paused) {
+      this.analyser.getFloatFrequencyData(this.freqBuffer);
       const now = performance.now();
-      const sampleRate = this.audioCtx.sampleRate;
-      const hammerFlux = computeHammerFlux(this.buffer, sampleRate);
 
-      let detection = detectPitchYin(this.buffer, sampleRate, {
-        minFreq: 210, // Above adult voice fundamentals, covers down to A3
-        minRms: preset.minRms,
-      });
-
-      // If YIN was masked by a previous note's sustain, check harmonic comb
-      // specifically for the expected target note.
-      if (
-        this.targetMidi !== null &&
-        (!detection ||
-          detection.clarity < preset.minClarity ||
-          detection.harmonicRatio < preset.minHarmonicRatio ||
-          (detection.midi !== this.targetMidi &&
-            Math.abs(detection.midi - this.targetMidi) !== 12))
-      ) {
-        const targetDet = detectTargetNoteHarmonic(
-          this.buffer,
-          sampleRate,
-          this.targetMidi,
-          preset.minRms
-        );
-        if (targetDet) {
-          detection = targetDet;
-        }
-      }
-
-      const cleanLivePitch =
-        detection &&
-        detection.clarity >= preset.minClarity &&
-        detection.harmonicRatio >= preset.minHarmonicRatio
-          ? detection
-          : null;
-      this.callbacks.onFrame?.({
-        rms,
-        ambientRms: this.tracker.getAmbientRms(),
-        livePitch: cleanLivePitch,
-        rawPitch: detection,
-      });
-
-      const noteOn = this.tracker.process(
-        detection,
+      const { livePitch, noteOn } = this.tracker.processSpectrum(
+        this.freqBuffer,
+        this.audioCtx.sampleRate,
+        FFT_SIZE,
         rms,
         now,
-        hammerFlux,
         this.targetMidi
       );
+
+      this.callbacks.onFrame?.({
+        rms,
+        ambientRms: 0,
+        livePitch,
+        rawPitch: livePitch,
+      });
+
       if (noteOn) {
         this.callbacks.onNoteOn?.(noteOn);
       }
     } else {
       this.callbacks.onFrame?.({
         rms: 0,
-        ambientRms: this.tracker.getAmbientRms(),
+        ambientRms: 0,
         livePitch: null,
         rawPitch: null,
       });
@@ -435,7 +380,8 @@ export class MicInput {
       this.audioCtx = null;
     }
     this.analyser = null;
-    this.buffer = null;
+    this.timeBuffer = null;
+    this.freqBuffer = null;
     this.tracker.resetActive();
     this.setStatus('idle');
   }
