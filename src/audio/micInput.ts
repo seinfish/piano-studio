@@ -52,19 +52,19 @@ const SENSITIVITY_PRESETS: Record<MicSensitivity, SpectrumDetectorOptions> = {
   quiet: {
     minPeakDb: -62,
     minProminenceDb: 10.5,
-    minOnsetJumpDb: 5,
+    minOnsetJumpDb: 3.0,
     minNeighborMarginDb: 3.5,
   },
   normal: {
     minPeakDb: -56,
     minProminenceDb: 13,
-    minOnsetJumpDb: 6,
+    minOnsetJumpDb: 3.5,
     minNeighborMarginDb: 4,
   },
   noisy: {
     minPeakDb: -46,
     minProminenceDb: 17,
-    minOnsetJumpDb: 9,
+    minOnsetJumpDb: 5.0,
     minNeighborMarginDb: 5.5,
   },
 };

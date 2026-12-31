@@ -4,13 +4,13 @@ import type { NoteOnEvent, PitchDetectionResult } from './pitchDetector';
 export interface SpectrumDetectorOptions {
   minMidi?: number;
   maxMidi?: number;
-  minPeakDb?: number;        // Minimum absolute harmonic peak level (dBFS)
-  minProminenceDb?: number;  // Minimum dB above local surrounding frequency floor
-  minOnsetJumpDb?: number;   // Minimum sudden dB jump for a percussive hammer strike
+  minPeakDb?: number;           // Minimum absolute harmonic peak level (dBFS)
+  minProminenceDb?: number;     // Minimum dB above local surrounding frequency floor
+  minOnsetJumpDb?: number;      // Minimum peak dB jump to re-trigger an already-ringing key
   minNeighborMarginDb?: number; // Must beat adjacent semitones by this many dB
   minHarmonicsPresent?: number; // Minimum number of harmonics above local floor
-  minConfirmFrames?: number; // Consecutive frames to confirm a strike
-  minRetriggerGapMs?: number; // Per-key cooldown for repeated strikes
+  minConfirmFrames?: number;    // Consecutive frames to confirm a strike
+  minRetriggerGapMs?: number;   // Per-key cooldown for repeated strikes
 }
 
 const DEFAULT_SPECTRUM_OPTIONS: Required<SpectrumDetectorOptions> = {
@@ -18,11 +18,11 @@ const DEFAULT_SPECTRUM_OPTIONS: Required<SpectrumDetectorOptions> = {
   maxMidi: 84, // C6
   minPeakDb: -56,
   minProminenceDb: 13,
-  minOnsetJumpDb: 6,
+  minOnsetJumpDb: 3.5,
   minNeighborMarginDb: 4,
   minHarmonicsPresent: 2,
   minConfirmFrames: 2,
-  minRetriggerGapMs: 160,
+  minRetriggerGapMs: 180,
 };
 
 const HARMONIC_WEIGHTS = [1.0, 0.85, 0.6, 0.35] as const;
@@ -76,7 +76,6 @@ export function scorePianoSpectrum(
       }
 
       // Local spectral floor: average of bins 4..8 away on both sides
-      // (outside the harmonic lobe, inside the local formant/noise neighborhood)
       let floorSum = 0;
       let floorCount = 0;
       for (let offset = 4; offset <= 8; offset++) {
@@ -122,18 +121,26 @@ export function scorePianoSpectrum(
   return scores;
 }
 
+interface ActiveKeyState {
+  minPeakDb: number;
+  minRms: number;
+  lastTriggerMs: number;
+  missedFrames: number;
+}
+
 /**
  * Polyphonic acoustic-piano onset detector driven by 8192-point FFT spectra.
- * Tracks per-key baseline prominence so:
- * - Sudden percussive piano hammer strikes trigger cleanly even while previous notes ring.
- * - Smooth vocal swells, conversations, and ambient noise are rejected.
- * - Octave/12th overtone ghosts are suppressed in favor of the true fundamental.
+ *
+ * Key invariant: if a piano note is clean enough to appear in `livePitch`
+ * for `minConfirmFrames`, it WILL trigger `noteOn` — no separate fragile
+ * jump threshold can block a brand-new key strike. Already-ringing keys
+ * are held in `activeKeys` so sustain never double-triggers, and re-arm on
+ * either key release or a fresh +3.5 dB / 1.25x RMS strike.
  */
 export class PianoSpectrumTracker {
   private opts: Required<SpectrumDetectorOptions>;
-  private baselines = new Map<number, number>();
   private confirmCounts = new Map<number, number>();
-  private lastTriggerMs = new Map<number, number>();
+  private activeKeys = new Map<number, ActiveKeyState>();
   private mutedUntilMs = 0;
 
   constructor(options: SpectrumDetectorOptions = {}) {
@@ -151,6 +158,7 @@ export class PianoSpectrumTracker {
 
   resetActive(): void {
     this.confirmCounts.clear();
+    this.activeKeys.clear();
   }
 
   processSpectrum(
@@ -178,17 +186,14 @@ export class PianoSpectrumTracker {
       byMidi.set(s.midi, s);
     }
 
-    const candidates: Array<{ score: KeySpectrumScore; jumpDb: number; isTarget: boolean }> = [];
+    const candidates: Array<{ score: KeySpectrumScore; isTarget: boolean }> = [];
 
     for (const s of scores) {
-      const prevBase = this.baselines.get(s.midi) ?? s.prominenceDb;
-      const jumpDb = s.prominenceDb - prevBase;
-
       const isTarget =
         targetMidi !== null &&
         (s.midi === targetMidi || Math.abs(s.midi - targetMidi) === 12);
 
-      // Slightly more responsive for the expected target note; stricter for non-targets
+      // Target note is responsive; non-target notes require stricter piano lock so speech stays quiet
       const reqPeak = isTarget ? this.opts.minPeakDb - 4 : this.opts.minPeakDb + 4;
       const reqProm = isTarget ? this.opts.minProminenceDb - 2.5 : this.opts.minProminenceDb + 4;
       const reqMargin = isTarget
@@ -205,13 +210,13 @@ export class PianoSpectrumTracker {
       const octaveBelow = byMidi.get(s.midi - 12);
       const isOctaveGhost =
         octaveBelow !== undefined &&
-        octaveBelow.fundamentalProminenceDb >= 12 &&
+        octaveBelow.fundamentalProminenceDb >= 10 &&
         octaveBelow.prominenceDb >= s.prominenceDb * 0.72;
 
       const twelfthBelow = byMidi.get(s.midi - 19);
       const isTwelfthGhost =
         twelfthBelow !== undefined &&
-        twelfthBelow.fundamentalProminenceDb >= 12 &&
+        twelfthBelow.fundamentalProminenceDb >= 10 &&
         twelfthBelow.prominenceDb >= s.prominenceDb * 0.85;
 
       if (
@@ -223,22 +228,17 @@ export class PianoSpectrumTracker {
         s.prominenceDb >= reqProm &&
         s.harmonicsPresent >= this.opts.minHarmonicsPresent
       ) {
-        candidates.push({ score: s, jumpDb, isTarget });
+        candidates.push({ score: s, isTarget });
       }
-
-      // Update per-key baseline VERY slowly upward so the 8192-pt FFT ramp-up
-      // never erases the onset jump; track downward fast so repeated notes re-arm.
-      const alpha = s.prominenceDb > prevBase ? 0.04 : 0.35;
-      this.baselines.set(s.midi, prevBase * (1 - alpha) + s.prominenceDb * alpha);
     }
 
-    // Reject broadband impulsive bursts (e.g., loud clap/crash producing many unrelated peaks)
+    // Reject broadband impulsive bursts producing many unrelated peaks
     if (candidates.length > 5) {
       this.confirmCounts.clear();
       return { livePitch: null, noteOn: null };
     }
 
-    // Pick strongest candidate (preferring target note if cleanly present)
+    // Prefer target note if cleanly present, otherwise strongest prominence
     candidates.sort((a, b) => {
       if (a.isTarget !== b.isTarget) return a.isTarget ? -1 : 1;
       return b.score.prominenceDb - a.score.prominenceDb;
@@ -257,54 +257,81 @@ export class PianoSpectrumTracker {
         }
       : null;
 
-    // Require sharp onset jump + consecutive frame confirmation for NoteOn
+    const presentMidis = new Set(candidates.map((c) => c.score.midi));
     let noteOn: NoteOnEvent | null = null;
-    const activeSet = new Set<number>();
 
     for (const c of candidates) {
-      const reqProm = c.isTarget
-        ? this.opts.minProminenceDb - 2.5
-        : this.opts.minProminenceDb + 4;
-      const reqJump = c.isTarget
-        ? Math.max(4, this.opts.minOnsetJumpDb - 1.5)
-        : this.opts.minOnsetJumpDb + 3;
-      const prevCount = this.confirmCounts.get(c.score.midi) ?? 0;
+      const midi = c.score.midi;
+      const active = this.activeKeys.get(midi);
 
-      // Start confirming on an onset jump, or continue confirming if still strongly prominent
-      if (c.jumpDb >= reqJump || (prevCount > 0 && c.score.prominenceDb >= reqProm)) {
-        const nextCount = prevCount + 1;
-        this.confirmCounts.set(c.score.midi, nextCount);
-        activeSet.add(c.score.midi);
+      if (active) {
+        // Key is already ringing: track its decay trough and only re-trigger on a fresh strike
+        active.missedFrames = 0;
+        active.minPeakDb = Math.min(active.minPeakDb, c.score.peakDb);
+        active.minRms = Math.min(active.minRms, rms);
 
-        // Target note confirms immediately once it passes prominence + onset jump;
-        // non-target notes require 3 steady frames so speech stays silent.
-        const reqFrames = c.isTarget ? 1 : Math.max(this.opts.minConfirmFrames + 1, 3);
-        const lastMs = this.lastTriggerMs.get(c.score.midi) ?? -Infinity;
+        const peakJumpDb = c.score.peakDb - active.minPeakDb;
+        const rmsJump = active.minRms > 0 ? rms / active.minRms : 1;
+        const cooldownOk = timestampMs - active.lastTriggerMs >= this.opts.minRetriggerGapMs;
 
         if (
           !noteOn &&
-          nextCount >= reqFrames &&
-          timestampMs - lastMs >= this.opts.minRetriggerGapMs
+          cooldownOk &&
+          (peakJumpDb >= this.opts.minOnsetJumpDb || rmsJump >= 1.28)
         ) {
-          this.lastTriggerMs.set(c.score.midi, timestampMs);
-          // Snap baseline up to current prominence so sustained decay won't re-trigger
-          this.baselines.set(c.score.midi, c.score.prominenceDb);
-          this.confirmCounts.set(c.score.midi, 0);
+          active.lastTriggerMs = timestampMs;
+          active.minPeakDb = c.score.peakDb;
+          active.minRms = rms;
           noteOn = {
-            midi: c.score.midi,
-            pitch: midiToPitch(c.score.midi),
-            freq: midiToFreq(c.score.midi),
+            midi,
+            pitch: midiToPitch(midi),
+            freq: midiToFreq(midi),
             rms,
             timestampMs,
           };
         }
+        continue;
+      }
+
+      // Brand-new key (not currently ringing): confirm after consecutive clean frames
+      const nextCount = (this.confirmCounts.get(midi) ?? 0) + 1;
+      this.confirmCounts.set(midi, nextCount);
+
+      const reqFrames = c.isTarget
+        ? this.opts.minConfirmFrames
+        : Math.max(this.opts.minConfirmFrames + 1, 3);
+
+      if (!noteOn && nextCount >= reqFrames) {
+        this.confirmCounts.delete(midi);
+        this.activeKeys.set(midi, {
+          minPeakDb: c.score.peakDb,
+          minRms: rms,
+          lastTriggerMs: timestampMs,
+          missedFrames: 0,
+        });
+        noteOn = {
+          midi,
+          pitch: midiToPitch(midi),
+          freq: midiToFreq(midi),
+          rms,
+          timestampMs,
+        };
       }
     }
 
-    // Clear stale confirmation counters for keys no longer active
+    // Decay/release keys that are no longer present in candidates
     for (const midi of this.confirmCounts.keys()) {
-      if (!activeSet.has(midi)) {
+      if (!presentMidis.has(midi)) {
         this.confirmCounts.delete(midi);
+      }
+    }
+    for (const [midi, state] of this.activeKeys.entries()) {
+      if (!presentMidis.has(midi)) {
+        state.missedFrames += 1;
+        // Release after 2 frames of absence so lifting a key re-arms it quickly
+        if (state.missedFrames >= 2) {
+          this.activeKeys.delete(midi);
+        }
       }
     }
 
