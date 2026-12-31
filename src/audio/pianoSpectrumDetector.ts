@@ -16,10 +16,10 @@ export interface SpectrumDetectorOptions {
 const DEFAULT_SPECTRUM_OPTIONS: Required<SpectrumDetectorOptions> = {
   minMidi: 48, // C3
   maxMidi: 84, // C6
-  minPeakDb: -52,
-  minProminenceDb: 16,
-  minOnsetJumpDb: 9,
-  minNeighborMarginDb: 5,
+  minPeakDb: -56,
+  minProminenceDb: 13,
+  minOnsetJumpDb: 6,
+  minNeighborMarginDb: 4,
   minHarmonicsPresent: 2,
   minConfirmFrames: 2,
   minRetriggerGapMs: 160,
@@ -189,11 +189,11 @@ export class PianoSpectrumTracker {
         (s.midi === targetMidi || Math.abs(s.midi - targetMidi) === 12);
 
       // Slightly more responsive for the expected target note; stricter for non-targets
-      const reqPeak = isTarget ? this.opts.minPeakDb - 4 : this.opts.minPeakDb + 2;
-      const reqProm = isTarget ? this.opts.minProminenceDb - 2.5 : this.opts.minProminenceDb + 3;
+      const reqPeak = isTarget ? this.opts.minPeakDb - 4 : this.opts.minPeakDb + 4;
+      const reqProm = isTarget ? this.opts.minProminenceDb - 2.5 : this.opts.minProminenceDb + 4;
       const reqMargin = isTarget
-        ? Math.max(3, this.opts.minNeighborMarginDb - 1)
-        : this.opts.minNeighborMarginDb + 1.5;
+        ? Math.max(2.5, this.opts.minNeighborMarginDb - 1)
+        : this.opts.minNeighborMarginDb + 2;
 
       const leftProm = byMidi.get(s.midi - 1)?.prominenceDb ?? 0;
       const rightProm = byMidi.get(s.midi + 1)?.prominenceDb ?? 0;
@@ -226,9 +226,9 @@ export class PianoSpectrumTracker {
         candidates.push({ score: s, jumpDb, isTarget });
       }
 
-      // Update per-key baseline slowly upward (so an onset jump lasts 2-4 frames),
-      // faster downward (so repeated strikes re-arm quickly as a note decays).
-      const alpha = s.prominenceDb > prevBase ? 0.14 : 0.35;
+      // Update per-key baseline VERY slowly upward so the 8192-pt FFT ramp-up
+      // never erases the onset jump; track downward fast so repeated notes re-arm.
+      const alpha = s.prominenceDb > prevBase ? 0.04 : 0.35;
       this.baselines.set(s.midi, prevBase * (1 - alpha) + s.prominenceDb * alpha);
     }
 
@@ -262,20 +262,23 @@ export class PianoSpectrumTracker {
     const activeSet = new Set<number>();
 
     for (const c of candidates) {
+      const reqProm = c.isTarget
+        ? this.opts.minProminenceDb - 2.5
+        : this.opts.minProminenceDb + 4;
       const reqJump = c.isTarget
-        ? this.opts.minOnsetJumpDb - 1.5
-        : this.opts.minOnsetJumpDb + 2;
+        ? Math.max(4, this.opts.minOnsetJumpDb - 1.5)
+        : this.opts.minOnsetJumpDb + 3;
       const prevCount = this.confirmCounts.get(c.score.midi) ?? 0;
 
       // Start confirming on an onset jump, or continue confirming if still strongly prominent
-      if (c.jumpDb >= reqJump || (prevCount > 0 && c.score.prominenceDb >= this.opts.minProminenceDb)) {
+      if (c.jumpDb >= reqJump || (prevCount > 0 && c.score.prominenceDb >= reqProm)) {
         const nextCount = prevCount + 1;
         this.confirmCounts.set(c.score.midi, nextCount);
         activeSet.add(c.score.midi);
 
-        const reqFrames = c.isTarget
-          ? this.opts.minConfirmFrames
-          : Math.max(this.opts.minConfirmFrames + 1, 3);
+        // Target note confirms immediately once it passes prominence + onset jump;
+        // non-target notes require 3 steady frames so speech stays silent.
+        const reqFrames = c.isTarget ? 1 : Math.max(this.opts.minConfirmFrames + 1, 3);
         const lastMs = this.lastTriggerMs.get(c.score.midi) ?? -Infinity;
 
         if (

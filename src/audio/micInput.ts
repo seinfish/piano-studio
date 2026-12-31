@@ -50,22 +50,22 @@ function loadSavedSensitivity(): MicSensitivity {
 
 const SENSITIVITY_PRESETS: Record<MicSensitivity, SpectrumDetectorOptions> = {
   quiet: {
-    minPeakDb: -58,
-    minProminenceDb: 13,
-    minOnsetJumpDb: 7.5,
-    minNeighborMarginDb: 4,
+    minPeakDb: -62,
+    minProminenceDb: 10.5,
+    minOnsetJumpDb: 5,
+    minNeighborMarginDb: 3.5,
   },
   normal: {
-    minPeakDb: -52,
-    minProminenceDb: 16,
-    minOnsetJumpDb: 9.5,
-    minNeighborMarginDb: 5,
+    minPeakDb: -56,
+    minProminenceDb: 13,
+    minOnsetJumpDb: 6,
+    minNeighborMarginDb: 4,
   },
   noisy: {
-    minPeakDb: -44,
-    minProminenceDb: 20,
-    minOnsetJumpDb: 12,
-    minNeighborMarginDb: 6.5,
+    minPeakDb: -46,
+    minProminenceDb: 17,
+    minOnsetJumpDb: 9,
+    minNeighborMarginDb: 5.5,
   },
 };
 

@@ -41,22 +41,19 @@ describe('PianoSpectrumTracker', () => {
     tracker.processSpectrum(quiet, SAMPLE_RATE, FFT_SIZE, 0.002, 0, 60);
     tracker.processSpectrum(quiet, SAMPLE_RATE, FFT_SIZE, 0.002, 20, 60);
 
-    // Strike C4 (60)
+    // Strike C4 (60) -> target note confirms immediately on sharp onset (NOT C5 octave ghost!)
     const c4Strike = makeNoiseFloorSpectrum(-76);
     addPianoNoteToSpectrum(c4Strike, 60, -24);
 
-    // Frame 1: onset jump detected, confirming
     const r1 = tracker.processSpectrum(c4Strike, SAMPLE_RATE, FFT_SIZE, 0.08, 40, 60);
-    expect(r1.noteOn).toBeNull();
-
-    // Frame 2: confirmed C4 (NOT C5 octave ghost!)
-    const r2 = tracker.processSpectrum(c4Strike, SAMPLE_RATE, FFT_SIZE, 0.075, 60, 60);
-    expect(r2.noteOn).not.toBeNull();
-    expect(r2.noteOn!.midi).toBe(60);
+    expect(r1.noteOn).not.toBeNull();
+    expect(r1.noteOn!.midi).toBe(60);
 
     // Sustained frames should NOT re-trigger
+    const r2 = tracker.processSpectrum(c4Strike, SAMPLE_RATE, FFT_SIZE, 0.075, 60, 60);
     const r3 = tracker.processSpectrum(c4Strike, SAMPLE_RATE, FFT_SIZE, 0.06, 100, 60);
     const r4 = tracker.processSpectrum(c4Strike, SAMPLE_RATE, FFT_SIZE, 0.05, 250, 60);
+    expect(r2.noteOn).toBeNull();
     expect(r3.noteOn).toBeNull();
     expect(r4.noteOn).toBeNull();
   });
@@ -76,8 +73,7 @@ describe('PianoSpectrumTracker', () => {
     addPianoNoteToSpectrum(c4PlusE4, 60, -32);
     addPianoNoteToSpectrum(c4PlusE4, 64, -24);
 
-    tracker.processSpectrum(c4PlusE4, SAMPLE_RATE, FFT_SIZE, 0.09, 220, 64);
-    const hit = tracker.processSpectrum(c4PlusE4, SAMPLE_RATE, FFT_SIZE, 0.085, 240, 64);
+    const hit = tracker.processSpectrum(c4PlusE4, SAMPLE_RATE, FFT_SIZE, 0.09, 220, 64);
     expect(hit.noteOn).not.toBeNull();
     expect(hit.noteOn!.midi).toBe(64);
   });
