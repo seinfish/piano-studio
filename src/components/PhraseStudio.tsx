@@ -72,8 +72,11 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
     micInput.getSensitivity()
   );
   const [micGain, setMicGain] = useState<number>(micInput.getGain());
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [liveRms, setLiveRms] = useState(0);
+  const [ambientRms, setAmbientRms] = useState(0);
   const [livePitch, setLivePitch] = useState<PitchDetectionResult | null>(null);
+  const [rawPitch, setRawPitch] = useState<PitchDetectionResult | null>(null);
   const [isSpeakingTip, setIsSpeakingTip] = useState(false);
 
   const handlePauseMic = useCallback((paused: boolean) => {
@@ -99,9 +102,11 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
   useEffect(() => {
     micInput.setCallbacks({
       onStatusChange: setMicStatus,
-      onFrame: ({ rms, livePitch: lp }) => {
+      onFrame: ({ rms, ambientRms: amb, livePitch: lp, rawPitch: rp }) => {
         setLiveRms(rms);
+        setAmbientRms(amb);
         setLivePitch(lp);
+        setRawPitch(rp);
       },
       onNoteOn: (ev) => {
         session.handleNoteInput(ev.midi);
@@ -371,6 +376,15 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
                   className="w-full accent-[#3D7A57]"
                 />
               </div>
+              <label className="flex cursor-pointer items-center justify-between border-t border-[#EFEAE0] pt-2.5">
+                <span className="text-xs font-medium text-[#6C675E]">{t('micDiagnostics')}</span>
+                <input
+                  type="checkbox"
+                  checked={showDiagnostics}
+                  onChange={(e) => setShowDiagnostics(e.target.checked)}
+                  className="h-4 w-4 accent-[#3D7A57]"
+                />
+              </label>
             </div>
           </div>
         )}
@@ -419,6 +433,14 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
                 {livePitch && (
                   <span className="rounded-lg bg-[#F2EEE6] px-2.5 py-0.5 text-sm font-bold text-[#1F1D1A]">
                     {getNoteLabel(livePitch.pitch)}
+                  </span>
+                )}
+                {showDiagnostics && (
+                  <span className="rounded-md bg-[#F5F1E9] px-2 py-0.5 font-mono text-[11px] text-[#57524A]">
+                    rms:{liveRms.toFixed(3)} flr:{ambientRms.toFixed(3)}
+                    {rawPitch
+                      ? ` · ${rawPitch.pitch} c:${rawPitch.clarity.toFixed(2)} h:${rawPitch.harmonicRatio.toFixed(1)}`
+                      : ' · —'}
                   </span>
                 )}
               </>

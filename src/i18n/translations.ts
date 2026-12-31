@@ -74,6 +74,7 @@ export const TRANSLATIONS = {
     micGain: 'Mic boost',
     reloadApp: 'Reload',
     updateReady: 'Update',
+    micDiagnostics: 'Mic diagnostics',
   },
   sv: {
     appName: 'Pianostudio',
@@ -148,6 +149,7 @@ export const TRANSLATIONS = {
     micGain: 'Mikrofonstyrka',
     reloadApp: 'Ladda om',
     updateReady: 'Uppdatera',
+    micDiagnostics: 'Mikrofondiagnostik',
   },
 } as const satisfies Record<Language, Record<string, string>>;
 

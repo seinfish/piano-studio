@@ -141,7 +141,7 @@ export function detectTargetNoteHarmonic(
   const neighborRatio = targetEnergy / neighborMax;
 
   // Must dominate both its adjacent pitches and its inter-harmonic valleys
-  if (harmonicRatio < 5.0 || neighborRatio < 4.0) {
+  if (harmonicRatio < 2.8 || neighborRatio < 2.6) {
     return null;
   }
 
@@ -149,7 +149,7 @@ export function detectTargetNoteHarmonic(
   // (Hann-windowed Goertzel scales power by ~1/8 relative to time-domain RMS^2)
   const totalPower = rms * rms + 1e-12;
   const energyShare = targetEnergy / totalPower;
-  if (energyShare < 0.022) {
+  if (energyShare < 0.015) {
     return null;
   }
 
@@ -219,10 +219,10 @@ export function detectPitchYin(
     }
   }
 
-  // Fallback: global minimum only if still cleanly periodic
+  // Fallback: global minimum if still fairly periodic (helps real acoustic pianos)
   if (tauEstimate === -1) {
     let bestTau = -1;
-    let bestVal = 0.2;
+    let bestVal = 0.28;
     for (let tau = minLag; tau < maxLag; tau++) {
       if (yinBuffer[tau] < bestVal) {
         bestVal = yinBuffer[tau];
@@ -288,15 +288,15 @@ export interface TrackerOptions {
 
 const DEFAULT_TRACKER_OPTIONS: Required<TrackerOptions> = {
   minStableFrames: 3,
-  maxCentsOffset: 34,
-  maxPitchDriftCents: 18,
-  minClarity: 0.84,
-  minHarmonicRatio: 5.5,
-  retriggerRmsRatio: 1.32,
-  minRetriggerGapMs: 170,
-  minNoteGapMs: 80,
-  minOnsetRms: 0.018,
-  ambientMultiplier: 2.3,
+  maxCentsOffset: 42,
+  maxPitchDriftCents: 28,
+  minClarity: 0.72,
+  minHarmonicRatio: 2.5,
+  retriggerRmsRatio: 1.28,
+  minRetriggerGapMs: 160,
+  minNoteGapMs: 75,
+  minOnsetRms: 0.012,
+  ambientMultiplier: 1.8,
 };
 
 /**
@@ -358,11 +358,16 @@ export class PianoNoteTracker {
     return Math.max(this.opts.minOnsetRms, this.ambientRms * this.opts.ambientMultiplier);
   }
 
+  getAmbientRms(): number {
+    return this.ambientRms;
+  }
+
   process(
     detection: PitchDetectionResult | null,
     rms: number,
     timestampMs: number,
-    hammerFlux = 0
+    hammerFlux = 0,
+    targetMidi: number | null = null
   ): NoteOnEvent | null {
     const prevRms = this.prevRms;
     const prevFlux = this.prevHammerFlux;
@@ -373,17 +378,51 @@ export class PianoNoteTracker {
       return null;
     }
 
-    const onsetThreshold = this.effectiveOnsetThreshold();
+    const hasTarget = targetMidi !== null;
+    const isExpectedPitch =
+      detection !== null &&
+      hasTarget &&
+      (detection.midi === targetMidi || Math.abs(detection.midi - targetMidi) === 12);
+
+    // Asymmetric gating when a target note is active:
+    // - Matching the expected note is fast & forgiving so real piano presses never drop.
+    // - Non-target notes (wrong-note hints) require stricter piano lock so speech never spams.
+    const requiredClarity = !hasTarget
+      ? this.opts.minClarity
+      : isExpectedPitch
+        ? Math.min(this.opts.minClarity, 0.7)
+        : Math.max(this.opts.minClarity, 0.86);
+    const requiredHarmonic = !hasTarget
+      ? this.opts.minHarmonicRatio
+      : isExpectedPitch
+        ? Math.min(this.opts.minHarmonicRatio, 2.2)
+        : Math.max(this.opts.minHarmonicRatio, 5.0);
+    const requiredFrames = !hasTarget
+      ? this.opts.minStableFrames
+      : isExpectedPitch
+        ? Math.min(this.opts.minStableFrames, 2)
+        : Math.max(this.opts.minStableFrames, 4);
+    const onsetThreshold = !hasTarget
+      ? this.effectiveOnsetThreshold()
+      : isExpectedPitch
+        ? Math.max(
+            this.opts.minOnsetRms * 0.85,
+            this.ambientRms * Math.max(1.5, this.opts.ambientMultiplier * 0.8)
+          )
+        : Math.max(
+            this.opts.minOnsetRms * 1.25,
+            this.ambientRms * (this.opts.ambientMultiplier + 0.5)
+          );
 
     if (
       !detection ||
-      detection.clarity < this.opts.minClarity ||
-      detection.harmonicRatio < this.opts.minHarmonicRatio ||
+      detection.clarity < requiredClarity ||
+      detection.harmonicRatio < requiredHarmonic ||
       Math.abs(detection.cents) > this.opts.maxCentsOffset
     ) {
       // Update ambient noise floor on non-piano frames
       this.updateAmbient(rms);
-      if (rms < onsetThreshold * 0.65) {
+      if (rms < this.effectiveOnsetThreshold() * 0.65) {
         this.resetActive();
       }
       return null;
@@ -399,10 +438,10 @@ export class PianoNoteTracker {
         (rms > prevRms * this.opts.retriggerRmsRatio ||
           rms > this.minRmsSinceLastNote * this.opts.retriggerRmsRatio);
       const hasHammerBurst =
-        rms >= onsetThreshold * 0.85 &&
+        rms >= onsetThreshold * 0.8 &&
         hammerFlux > 1e-6 &&
         prevFlux > 0 &&
-        hammerFlux > prevFlux * 2.6;
+        hammerFlux > prevFlux * 2.4;
 
       if ((hasRmsSpike || hasHammerBurst) && timeSinceLast >= this.opts.minRetriggerGapMs) {
         this.lastNoteOnMs = timestampMs;
@@ -419,12 +458,10 @@ export class PianoNoteTracker {
     }
 
     // New pitch candidate: require locked pitch with minimal cents drift
-    // (piano strings hold steady pitch; human speech glides)
     if (this.candidateMidi === detection.midi) {
       const nextMin = Math.min(this.candidateCentsMin, detection.cents);
       const nextMax = Math.max(this.candidateCentsMax, detection.cents);
       if (nextMax - nextMin > this.opts.maxPitchDriftCents) {
-        // Pitch is gliding (likely speech/singing) — restart stability window
         this.candidateFrames = 1;
         this.candidateCentsMin = detection.cents;
         this.candidateCentsMax = detection.cents;
@@ -444,7 +481,7 @@ export class PianoNoteTracker {
     }
 
     if (
-      this.candidateFrames >= this.opts.minStableFrames &&
+      this.candidateFrames >= requiredFrames &&
       this.candidatePeakRms >= onsetThreshold &&
       timeSinceLast >= this.opts.minNoteGapMs
     ) {

@@ -62,31 +62,38 @@ const SENSITIVITY_PRESETS: Record<
   }
 > = {
   quiet: {
-    minRms: 0.008,
-    minOnsetRms: 0.012,
-    minClarity: 0.8,
-    minHarmonicRatio: 4.5,
-    ambientMultiplier: 1.9,
+    minRms: 0.006,
+    minOnsetRms: 0.009,
+    minClarity: 0.7,
+    minHarmonicRatio: 2.0,
+    ambientMultiplier: 1.5,
   },
   normal: {
-    minRms: 0.012,
-    minOnsetRms: 0.018,
-    minClarity: 0.84,
-    minHarmonicRatio: 6.0,
-    ambientMultiplier: 2.4,
+    minRms: 0.01,
+    minOnsetRms: 0.014,
+    minClarity: 0.74,
+    minHarmonicRatio: 2.5,
+    ambientMultiplier: 1.8,
   },
   noisy: {
-    minRms: 0.022,
-    minOnsetRms: 0.032,
-    minClarity: 0.88,
-    minHarmonicRatio: 8.5,
-    ambientMultiplier: 3.0,
+    minRms: 0.018,
+    minOnsetRms: 0.025,
+    minClarity: 0.8,
+    minHarmonicRatio: 3.8,
+    ambientMultiplier: 2.4,
   },
 };
 
+export interface MicFrameInfo {
+  rms: number;
+  ambientRms: number;
+  livePitch: PitchDetectionResult | null;
+  rawPitch: PitchDetectionResult | null;
+}
+
 export interface MicCallbacks {
   onStatusChange?: (status: MicStatus) => void;
-  onFrame?: (info: { rms: number; livePitch: PitchDetectionResult | null }) => void;
+  onFrame?: (info: MicFrameInfo) => void;
   onNoteOn?: (event: NoteOnEvent) => void;
 }
 
@@ -353,14 +360,30 @@ export class MicInput {
         detection.harmonicRatio >= preset.minHarmonicRatio
           ? detection
           : null;
-      this.callbacks.onFrame?.({ rms, livePitch: cleanLivePitch });
+      this.callbacks.onFrame?.({
+        rms,
+        ambientRms: this.tracker.getAmbientRms(),
+        livePitch: cleanLivePitch,
+        rawPitch: detection,
+      });
 
-      const noteOn = this.tracker.process(detection, rms, now, hammerFlux);
+      const noteOn = this.tracker.process(
+        detection,
+        rms,
+        now,
+        hammerFlux,
+        this.targetMidi
+      );
       if (noteOn) {
         this.callbacks.onNoteOn?.(noteOn);
       }
     } else {
-      this.callbacks.onFrame?.({ rms: 0, livePitch: null });
+      this.callbacks.onFrame?.({
+        rms: 0,
+        ambientRms: this.tracker.getAmbientRms(),
+        livePitch: null,
+        rawPitch: null,
+      });
     }
 
     this.rafId = requestAnimationFrame(this.loop);
