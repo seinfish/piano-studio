@@ -112,6 +112,26 @@ export class MicInput {
     this.tracker.muteUntil(performance.now() + ms);
   }
 
+  /**
+   * Ensures the microphone is actively listening; if iOS/Safari ended the
+   * track while backgrounded, restarts cleanly.
+   */
+  async ensureLive(): Promise<boolean> {
+    if (this.status === 'listening') {
+      const tracks = this.stream?.getAudioTracks() ?? [];
+      const hasLiveTrack = tracks.some((t) => t.readyState === 'live');
+      if (hasLiveTrack && this.audioCtx && this.audioCtx.state !== 'closed') {
+        if (this.audioCtx.state === 'suspended') {
+          await this.audioCtx.resume().catch(() => {});
+        }
+        return true;
+      }
+      this.stop();
+    }
+    if (this.status === 'requesting') return false;
+    return this.start();
+  }
+
   async start(): Promise<boolean> {
     if (this.status === 'listening') return true;
 

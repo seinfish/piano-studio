@@ -72,6 +72,8 @@ export const TRANSLATIONS = {
     micNormal: 'Normal',
     micNoisy: 'Noisy',
     micGain: 'Mic boost',
+    reloadApp: 'Reload',
+    updateReady: 'Update',
   },
   sv: {
     appName: 'Pianostudio',
@@ -144,6 +146,8 @@ export const TRANSLATIONS = {
     micNormal: 'Normal',
     micNoisy: 'Stökigt',
     micGain: 'Mikrofonstyrka',
+    reloadApp: 'Ladda om',
+    updateReady: 'Uppdatera',
   },
 } as const satisfies Record<Language, Record<string, string>>;
 

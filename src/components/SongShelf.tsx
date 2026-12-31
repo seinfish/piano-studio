@@ -8,6 +8,7 @@ import {
   PawPrint,
   Phone,
   Piano,
+  RefreshCw,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
@@ -23,6 +24,8 @@ import type { Song, SongIcon } from '../songs/types';
 
 interface SongShelfProps {
   songs: Song[];
+  updateAvailable: boolean;
+  onReloadApp: () => void;
   onSelectSong: (song: Song) => void;
   onOpenBasics: () => void;
   onOpenParent: () => void;
@@ -87,6 +90,8 @@ function BasicsKeySymbol() {
 
 export const SongShelf: React.FC<SongShelfProps> = ({
   songs,
+  updateAvailable,
+  onReloadApp,
   onSelectSong,
   onOpenBasics,
   onOpenParent,
@@ -179,6 +184,25 @@ export const SongShelf: React.FC<SongShelfProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onReloadApp}
+            aria-label={updateAvailable ? t('updateReady') : t('reloadApp')}
+            title={updateAvailable ? t('updateReady') : t('reloadApp')}
+            className={`relative inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition ${
+              updateAvailable
+                ? 'border-[#3D7A57] bg-[#E5F1EA] text-[#285A3D] hover:bg-[#D6E9DD]'
+                : 'border-[#E5DFD3] bg-white text-[#6C675E] hover:bg-[#F2EEE6] hover:text-[#1F1D1A]'
+            }`}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {updateAvailable && (
+              <>
+                <span>{t('updateReady')}</span>
+                <span className="h-2 w-2 rounded-full bg-[#3D7A57]" />
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={toggleLang}

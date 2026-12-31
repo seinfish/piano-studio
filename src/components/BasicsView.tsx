@@ -7,6 +7,7 @@ import {
   Mic,
   MicOff,
   Piano,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Square,
@@ -27,7 +28,11 @@ import { StaffView } from './StaffView';
 
 interface BasicsViewProps {
   inputMode: InputMode;
+  micEnabled: boolean;
   onInputModeChange: (mode: InputMode) => void;
+  onMicEnabledChange: (enabled: boolean) => void;
+  updateAvailable: boolean;
+  onReloadApp: () => void;
   onBack: () => void;
 }
 
@@ -64,7 +69,11 @@ function LessonBadge({ index }: { index: number }) {
 
 export const BasicsView: React.FC<BasicsViewProps> = ({
   inputMode,
+  micEnabled,
   onInputModeChange,
+  onMicEnabledChange,
+  updateAvailable,
+  onReloadApp,
   onBack,
 }) => {
   const { lang, toggleLang, t, pick } = useI18n();
@@ -102,15 +111,13 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
   }, [session.handleNoteInput]);
 
   useEffect(() => {
-    if (inputMode === 'tablet') {
-      micInput.stop();
+    if (inputMode === 'tablet' || !micEnabled) {
       setLivePitch(null);
     }
-  }, [inputMode]);
+  }, [inputMode, micEnabled]);
 
   useEffect(() => {
     return () => {
-      micInput.stop();
       voiceGuide.stop();
     };
   }, []);
@@ -139,7 +146,6 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
             type="button"
             onClick={() => {
               voiceGuide.stop();
-              micInput.stop();
               onBack();
             }}
             aria-label={t('back')}
@@ -162,7 +168,7 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
               type="button"
               onClick={() => {
                 onInputModeChange('piano');
-                micInput.start();
+                onMicEnabledChange(true);
               }}
               aria-label={t('realPiano')}
               className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -188,6 +194,21 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
               <span>{t('tabletKeys')}</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onReloadApp}
+            aria-label={updateAvailable ? t('updateReady') : t('reloadApp')}
+            title={updateAvailable ? t('updateReady') : t('reloadApp')}
+            className={`relative inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
+              updateAvailable
+                ? 'border-[#3D7A57] bg-[#E5F1EA] text-[#285A3D] hover:bg-[#D6E9DD]'
+                : 'border-[#E5DFD3] bg-white text-[#6C675E] hover:bg-[#F2EEE6] hover:text-[#1F1D1A]'
+            }`}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {updateAvailable && <span className="h-2 w-2 rounded-full bg-[#3D7A57]" />}
+          </button>
 
           <button
             type="button"
@@ -267,10 +288,20 @@ export const BasicsView: React.FC<BasicsViewProps> = ({
                 )}
               </span>
             )}
-            {micStatus !== 'listening' && (
+            {micStatus === 'listening' ? (
               <button
                 type="button"
-                onClick={() => micInput.start()}
+                onClick={() => onMicEnabledChange(false)}
+                aria-label={t('stop')}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#E5DFD3] px-3 py-1 text-xs font-medium text-[#6C675E] hover:bg-[#F2EEE6]"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                <span>{t('stop')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onMicEnabledChange(true)}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#3D7A57] px-4 py-1.5 text-xs font-semibold text-white"
               >
                 <Mic className="h-4 w-4" />

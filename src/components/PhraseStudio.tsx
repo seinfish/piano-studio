@@ -9,6 +9,7 @@ import {
   MicOff,
   Piano,
   Play,
+  RefreshCw,
   RotateCcw,
   Settings2,
   Square,
@@ -35,14 +36,22 @@ export type InputMode = 'piano' | 'tablet';
 interface PhraseStudioProps {
   song: Song;
   inputMode: InputMode;
+  micEnabled: boolean;
   onInputModeChange: (mode: InputMode) => void;
+  onMicEnabledChange: (enabled: boolean) => void;
+  updateAvailable: boolean;
+  onReloadApp: () => void;
   onBack: () => void;
 }
 
 export const PhraseStudio: React.FC<PhraseStudioProps> = ({
   song,
   inputMode,
+  micEnabled,
   onInputModeChange,
+  onMicEnabledChange,
+  updateAvailable,
+  onReloadApp,
   onBack,
 }) => {
   const { lang, toggleLang, t, pick } = useI18n();
@@ -100,18 +109,16 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
     });
   }, [session.handleNoteInput]);
 
-  // Stop mic when switching to tablet keys or leaving studio
+  // Clear live pitch readout when switching to tablet keys
   useEffect(() => {
-    if (inputMode === 'tablet') {
-      micInput.stop();
+    if (inputMode === 'tablet' || !micEnabled) {
       setLivePitch(null);
       setLiveRms(0);
     }
-  }, [inputMode]);
+  }, [inputMode, micEnabled]);
 
   useEffect(() => {
     return () => {
-      micInput.stop();
       voiceGuide.stop();
     };
   }, []);
@@ -156,7 +163,6 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
             onClick={() => {
               session.stopPlayback();
               voiceGuide.stop();
-              micInput.stop();
               onBack();
             }}
             aria-label={t('back')}
@@ -183,7 +189,7 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
               type="button"
               onClick={() => {
                 onInputModeChange('piano');
-                micInput.start();
+                onMicEnabledChange(true);
               }}
               aria-label={t('realPiano')}
               className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -222,6 +228,21 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
           >
             <Settings2 className="h-4 w-4" />
             <span className="hidden sm:inline">{t('aids')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onReloadApp}
+            aria-label={updateAvailable ? t('updateReady') : t('reloadApp')}
+            title={updateAvailable ? t('updateReady') : t('reloadApp')}
+            className={`relative inline-flex min-h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
+              updateAvailable
+                ? 'border-[#3D7A57] bg-[#E5F1EA] text-[#285A3D] hover:bg-[#D6E9DD]'
+                : 'border-[#E5DFD3] bg-white text-[#6C675E] hover:bg-[#F2EEE6] hover:text-[#1F1D1A]'
+            }`}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {updateAvailable && <span className="h-2 w-2 rounded-full bg-[#3D7A57]" />}
           </button>
 
           <button
@@ -414,7 +435,7 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
             {micStatus === 'listening' ? (
               <button
                 type="button"
-                onClick={() => micInput.stop()}
+                onClick={() => onMicEnabledChange(false)}
                 aria-label={t('stop')}
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#E5DFD3] px-3 py-1 text-xs font-medium text-[#6C675E] hover:bg-[#F2EEE6]"
               >
@@ -424,7 +445,7 @@ export const PhraseStudio: React.FC<PhraseStudioProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => micInput.start()}
+                onClick={() => onMicEnabledChange(true)}
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#3D7A57] px-4 py-1.5 text-xs font-semibold text-white transition hover:opacity-95"
               >
                 <Mic className="h-4 w-4" />
